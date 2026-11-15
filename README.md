@@ -193,6 +193,15 @@ infoboxes are frozen out of the model's input entirely (`infobox.py`) and
 `checks.compare` additionally rejects any edit whose infoboxes are not
 byte-identical.
 
+**Network outages.** In batch 41 the Mac lost its internet connection for over
+two hours: fetch recorded every article it tried as an error and every model
+call failed, so 129 articles failed and most of the run was wasted. Now fetch and
+the model passes check reachability ([netwait.py](netwait.py)) after a failure:
+if ml.wikipedia.org or api.anthropic.com is unreachable they pause, probe once a
+minute for up to six hours, and retry the same article when the connection is
+back. Waiting uses no model tokens. A failure while the network is up is still
+recorded as an error.
+
 ## Data
 
 [data/cx_full_list.xlsx](data/cx_full_list.xlsx) — the complete worklist:

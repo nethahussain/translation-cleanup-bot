@@ -39,6 +39,7 @@ import checks
 import config
 import infobox
 import llm
+import netwait
 import prompts
 import wiki
 
@@ -193,30 +194,7 @@ def cmd_fetch(args):
 
     t0 = time.time()
     for i, title in enumerate(todo, 1):
-        rec = {"title": title}
-        try:
-            page = wiki.get_page(title)
-            if page is None:
-                rec["state"] = "missing"
-            else:
-                text = page["text"]
-                rec.update(text=text, revid=page["revid"],
-                           timestamp=page["timestamp"], len=len(text))
-                if len(text) > config.MAX_ARTICLE_CHARS:
-                    rec["state"] = "too-large"
-                elif is_redirect(text):
-                    rec["state"] = "redirect"
-                elif not wiki.bots_allowed(text, config.WIKI_USERNAME or "bot"):
-                    rec["state"] = "nobots"
-                else:
-                    rec["state"] = "ok"
-                    rec["en_title"] = wiki.get_en_title(title)
-                    rec["en_source"] = (wiki.get_en_source(title)
-                                        if rec["en_title"] else None)
-        except Exception as exc:                       # noqa: BLE001
-            rec["state"] = "error"
-            rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
-
+        rec = fetch_one(title)
         (work.cache / f"{safe_name(title)}.json").write_text(
             json.dumps(rec, ensure_ascii=False), encoding="utf-8")
 
@@ -232,9 +210,56 @@ def cmd_fetch(args):
     log("cache: " + ", ".join(f"{k}={v}" for k, v in sorted(states.items())))
 
 
+def fetch_one(title, attempts=3):
+    """Fetch one article; if it fails because the network is down, wait for
+    the network to come back and try again (see netwait.py)."""
+    for _ in range(attempts):
+        rec = _fetch_once(title)
+        if rec["state"] != "error" or not netwait.wait_until_online(log):
+            return rec
+    return rec
+
+
+def _fetch_once(title):
+    rec = {"title": title}
+    try:
+        page = wiki.get_page(title)
+        if page is None:
+            rec["state"] = "missing"
+        else:
+            text = page["text"]
+            rec.update(text=text, revid=page["revid"],
+                       timestamp=page["timestamp"], len=len(text))
+            if len(text) > config.MAX_ARTICLE_CHARS:
+                rec["state"] = "too-large"
+            elif is_redirect(text):
+                rec["state"] = "redirect"
+            elif not wiki.bots_allowed(text, config.WIKI_USERNAME or "bot"):
+                rec["state"] = "nobots"
+            else:
+                rec["state"] = "ok"
+                rec["en_title"] = wiki.get_en_title(title)
+                rec["en_source"] = (wiki.get_en_source(title)
+                                    if rec["en_title"] else None)
+    except Exception as exc:                       # noqa: BLE001
+        rec["state"] = "error"
+        rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+    return rec
+
+
 # --- phase: process ------------------------------------------------------
 
-def process_one(title, work):
+def process_one(title, work, attempts=3):
+    """Process one article; if it errors while the network is down, wait
+    for the network to come back and try again (see netwait.py)."""
+    for _ in range(attempts):
+        rec = _process_once(title, work)
+        if rec["status"] != "error" or not netwait.wait_until_online(log):
+            return rec
+    return rec
+
+
+def _process_once(title, work):
     rec = {"title": title, "time": now_iso()}
     try:
         cache_file = work.cache / f"{safe_name(title)}.json"
