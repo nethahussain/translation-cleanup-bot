@@ -118,7 +118,23 @@ def main():
     end = int(sel[-1][0])
     assert [r[0] for r in sel] == list(range(start, end + 1)), "rows not contiguous"
     skipped = []
+    carried = []
     if whole:
+        # articles deferred by earlier batches come back once nobody has edited them for RECENT_DAYS
+        dpath = Path("data/allarticles_deferred.tsv")
+        drows = set()
+        if dpath.exists():
+            for line in dpath.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    drows.add(int(line.split("\t")[0]))
+        if drows:
+            for line in open("data/allarticles.tsv", encoding="utf-8"):
+                if line.startswith("#"):
+                    continue
+                row, title, views, size = line.rstrip("\n").split("\t")
+                if int(row) in drows and not start <= int(row) <= end:
+                    carried.append((int(row), title, int(views), int(size)))
+        sel = sel + carried
         # leave articles alone that someone edited in the last RECENT_DAYS days
         from datetime import datetime, timedelta, timezone
         cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
@@ -131,12 +147,13 @@ def main():
                     last[p["title"]] = p["revisions"][0]["timestamp"]
         recent = [x for x in sel if x[1] in last and
                   datetime.fromisoformat(last[x[1]].replace("Z", "+00:00")) > cutoff]
-        if recent:
-            with open("data/allarticles_deferred.tsv", "a", encoding="utf-8") as f:
-                for x in recent:
-                    f.write(f"{x[0]}\t{x[1]}\t{last[x[1]]}\tbatch {n}\n")
-            skipped = recent
-            sel = [x for x in sel if x not in recent]
+        # rewrite the deferred list: whatever is still recently edited, old or new
+        with open("data/allarticles_deferred.tsv", "w", encoding="utf-8") as f:
+            for x in recent:
+                f.write(f"{x[0]}\t{x[1]}\t{last[x[1]]}\tbatch {n}\n")
+        skipped = [x for x in recent if x not in carried]
+        carried = [x for x in carried if x not in recent]
+        sel = [x for x in sel if x not in recent]
     count = len(sel)
     with open(f"batches/batch{n}.tsv", "w", encoding="utf-8") as f:
         kind = "articles, most read first" if whole else "CX articles"
@@ -162,7 +179,9 @@ def main():
             "ക്രമീകരിച്ച പട്ടികയിൽ നിന്ന് ഏറ്റവും കൂടുതൽ വായിക്കപ്പെടുന്ന അടുത്ത {count} ലേഖനങ്ങളാണ് "
             f"ഇത്തവണ എടുത്തത് (പട്ടികയിലെ ക്രമസംഖ്യ {start}–{end}). "
             + (f"കഴിഞ്ഞ {RECENT_DAYS} ദിവസത്തിനിടെ ഉപയോക്താക്കൾ തിരുത്തിയ {len(skipped)} ലേഖനങ്ങൾ "
-               "തൽക്കാലം ഒഴിവാക്കി. " if skipped else ""))
+               "തൽക്കാലം ഒഴിവാക്കി. " if skipped else "")
+            + (f"മുൻ ബാച്ചുകളിൽ ഇതേ കാരണത്താൽ മാറ്റിവെച്ച {len(carried)} ലേഖനങ്ങളും ഇത്തവണ ഉൾപ്പെടുത്തി. "
+               if carried else ""))
     else:
         mt = [r[3] for r in sel]
         cfg["mt_range"] = f"{min(mt)*100:.1f}%–{max(mt)*100:.1f}%"
@@ -174,7 +193,8 @@ def main():
     cur["in_progress"] = n
     CURSOR.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"{name}: rows {start}–{end} ({count} articles"
-          + (f", {len(skipped)} recently edited deferred" if skipped else "") + ")")
+          + (f", {len(skipped)} recently edited deferred" if skipped else "")
+          + (f", {len(carried)} earlier deferrals included" if carried else "") + ")")
     print(n)
 
 
