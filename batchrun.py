@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import checks
+import chunked
 import config
 import infobox
 import llm
@@ -284,22 +285,42 @@ def _process_once(title, work):
         # the original wikitext is spliced back in (see infobox.py).
         frozen_old, boxes = infobox.freeze(old)
         rec["infoboxes"] = len(boxes)
-        raw = llm.complete(prompts.CLEANUP_SYSTEM,
-                           prompts.cleanup_user(title, frozen_old, en_source))
-        if prompts.NO_CHANGES_MARKER in raw:
-            rec["status"] = "no-changes"
-            return rec
-        new = infobox.thaw(llm.strip_fences(raw), boxes)
-        if new.strip() == old.strip():
-            rec["status"] = "no-changes"
-            return rec
-
-        violations = checks.compare(old, new)
-        verdict = llm.parse_json_verdict(
-            llm.complete(prompts.VERIFY_SYSTEM,
-                         prompts.verify_user(title, old, new, en_source)))
-
         stem = safe_name(title)
+        if len(old) > config.CHUNK_THRESHOLD:
+            # Too long for one call: clean and verify it part by part.
+            new_frozen, verdict, part_violations, n_parts = chunked.process(
+                title, frozen_old, boxes, en_source, work.root / "chunks" / stem)
+            rec["parts"] = n_parts
+            if new_frozen == frozen_old:
+                rec["status"] = "no-changes"
+                return rec
+            new = infobox.thaw(new_frozen, boxes)
+            if new.strip() == old.strip():
+                rec["status"] = "no-changes"
+                return rec
+            violations = checks.compare(old, new) + part_violations
+        else:
+            raw = llm.complete(prompts.CLEANUP_SYSTEM,
+                               prompts.cleanup_user(title, frozen_old, en_source))
+            if prompts.NO_CHANGES_MARKER in raw:
+                rec["status"] = "no-changes"
+                return rec
+            out = llm.strip_fences(raw)
+            try:
+                new = infobox.thaw(out, boxes)
+            except infobox.FrozenMismatch:
+                # keep the language fixes: put the placeholders back where they were
+                new = infobox.thaw(infobox.repair(frozen_old, out), boxes)
+                rec["infobox_repaired"] = True
+            if new.strip() == old.strip():
+                rec["status"] = "no-changes"
+                return rec
+
+            violations = checks.compare(old, new)
+            verdict = llm.parse_json_verdict(
+                llm.complete(prompts.VERIFY_SYSTEM,
+                             prompts.verify_user(title, old, new, en_source)))
+
         diff_text = checks.unified_diff(old, new, title)
         (work.proposed / f"{stem}.txt").write_text(new, encoding="utf-8")
         (work.diffs / f"{stem}.diff").write_text(diff_text, encoding="utf-8")
@@ -333,6 +354,9 @@ def _process_once(title, work):
 
 def cmd_process(args):
     work = Work(args.work)
+    if (work.root / "CAREFUL").exists():
+        prompts.enable_careful()
+        log("careful mode: only clear errors are corrected")
     titles = load_list(args.list)
     counts, n_done = {}, 0
     log(f"{len(titles)} in list, {args.workers} workers, engine={config.ENGINE}"

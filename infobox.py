@@ -119,3 +119,70 @@ def thaw(text: str, boxes: list[str]) -> str:
             "infoboxes (an invented or mangled marker) — edit discarded"
         )
     return text
+
+
+# Any trace of a marker, well-formed or mangled ({{frozen-infobox id="1"}}, etc.)
+_ANY_MARKER_RE = re.compile(r'(?:<|\{\{)\s*frozen-infobox[^>}]*(?:/?>|\}\})')
+
+
+def repair(old: str, new: str) -> str:
+    """Put the infobox placeholders of `old` back into the model output `new`.
+
+    The model sometimes drops, duplicates or mangles a placeholder while the rest
+    of its edit is fine. Rather than discard the whole edit, remove every marker
+    from `new` and re-insert each placeholder at the line where it stood in `old`,
+    found by aligning the lines of both texts. Only placeholders that start a line
+    in `old` can be placed this way; for one in the middle of a line this raises
+    FrozenMismatch (edit discarded, as before). The caller still runs thaw() and
+    every normal check on the result.
+    """
+    import difflib
+    # a line that held only a marker goes entirely; a marker inside a line is cut out
+    new_clean = "".join(l for l in new.splitlines(keepends=True)
+                        if not (_ANY_MARKER_RE.search(l) and not _ANY_MARKER_RE.sub("", l).strip()))
+    new_clean = _ANY_MARKER_RE.sub("", new_clean)
+    old_lines = old.splitlines(keepends=True)
+    # old text without markers, remembering where each marker was
+    marks = []                       # (line index in old_clean, placeholder, own_line)
+    old_clean_lines = []
+    for line in old_lines:
+        ph = PLACEHOLDER_RE.findall(line)
+        if not ph:
+            old_clean_lines.append(line)
+            continue
+        if not line.lstrip().startswith("<frozen-infobox") or len(ph) > 1:
+            raise FrozenMismatch("infobox placeholder sits inside a line — cannot restore it safely; edit discarded")
+        rest = PLACEHOLDER_RE.sub("", line, count=1)
+        own = not rest.strip()
+        marks.append((len(old_clean_lines), _placeholder(int(ph[0])), own,
+                      line[:len(line) - len(line.lstrip())]))
+        if not own:
+            old_clean_lines.append(rest)
+    new_lines = new_clean.splitlines(keepends=True)
+    sm = difflib.SequenceMatcher(None, old_clean_lines, new_lines, autojunk=False)
+    ops = sm.get_opcodes()
+
+    def to_new(i):
+        for tag, i1, i2, j1, j2 in ops:
+            if i1 <= i < i2 or (i == i2 == i1):
+                return j1 + (i - i1) if tag == "equal" else j1
+        return len(new_lines)
+
+    inserts = {}
+    for i, ph, own, indent in marks:
+        inserts.setdefault(to_new(i), []).append((ph, own, indent))
+    out = []
+    for j in range(len(new_lines) + 1):
+        for ph, own, indent in inserts.get(j, []):
+            if own:
+                out.append(indent + ph + "\n")
+            elif j < len(new_lines):
+                new_lines[j] = indent + ph + new_lines[j].lstrip()
+            else:
+                out.append(indent + ph)
+        if j < len(new_lines):
+            out.append(new_lines[j])
+    fixed = "".join(out)
+    if sorted(PLACEHOLDER_RE.findall(fixed)) != sorted(PLACEHOLDER_RE.findall(old)):
+        raise FrozenMismatch("could not restore the infobox placeholders — edit discarded")
+    return fixed

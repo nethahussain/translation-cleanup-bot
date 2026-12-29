@@ -94,7 +94,7 @@ def process_article(title: str, mode: str, username: str, report: list[str]) -> 
         return record
     old = page["text"]
 
-    if len(old) > config.MAX_ARTICLE_CHARS:
+    if len(old) > config.CHUNK_THRESHOLD:   # bot.py has no part-by-part mode
         record["status"] = "too-large"
         log(f"  SKIP (article too large: {len(old)} chars)")
         return record
