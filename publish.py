@@ -12,6 +12,7 @@ stopping and asking a human to look.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -57,6 +58,15 @@ def save_page(title, text, summary, dry):
     print(f"  * updated     {title}  rev {revid}")
 
 
+def defang(text, bad):
+    """Wrap every URL containing a blacklisted fragment in <nowiki>."""
+    for b in bad:
+        pat = re.compile(r"(?<!<nowiki>)(?:https?:)?(?://)?[^\s|\[\]<>()]*"
+                         + re.escape(b) + r"[^\s|\[\]<>()]*")
+        text = pat.sub(lambda m: f"<nowiki>{m.group(0)}</nowiki>", text)
+    return text
+
+
 def patch(text, old, new, label):
     """Insert once, refusing to guess if the anchor text has moved."""
     if new in text:
@@ -71,32 +81,22 @@ def patch(text, old, new, label):
 
 
 def update_project_page(s, cfg, S):
-    """Add the batch's stage row, subpage link and model disclosure."""
+    """Link the batch from the subpage list.
+
+    Deliberately NOT added to the stage/process table: that table describes
+    the project's phases, and one row per batch turned it into a changelog.
+    New batches belong in the "കൂടുതൽ വിവരങ്ങൾ (ഉപതാളുകൾ)" list only.
+    """
     page, name = cfg["page"], cfg["name"]
     rel = "/" + page.split("/", 1)[1]
-    changed = False
 
-    s, c = patch(
-        s, cfg["stage_anchor"],
-        f"| {cfg['stage_label']} || മുഴുവൻ പട്ടികയിലെ അടുത്ത {cfg['count']} "
-        f"ലേഖനങ്ങളിൽ (ക്രമസംഖ്യ {cfg['range']}) നിർമ്മിതബുദ്ധി "
-        f"({cfg['model']}) ഏജന്റുകൾ ഭാഷാതിരുത്തൽ നടത്തി: {S['saved']} "
-        f"എണ്ണത്തിൽ തിരുത്തി, {S['no_changes']} എണ്ണത്തിൽ ഭാഷ ഇതിനകം "
-        f"മെച്ചമായിരുന്നു, {S['blocked']} എണ്ണം പരിശോധനയിൽ തടഞ്ഞ് "
-        f"ഉപയോക്താക്കൾക്കായി രേഖപ്പെടുത്തി ([[{rel}|ഫലരേഖ]]). || "
-        "{{done}}\n|-\n" + cfg["stage_anchor"],
-        "stage table row")
-    changed |= c
-
-    s, c = patch(
+    return patch(
         s, cfg["subpage_anchor"],
         f"* [[{rel}|{name} ഫലരേഖ ({cfg['count']} ലേഖനങ്ങൾ)]] — ഓരോ "
         "ലേഖനത്തിന്റെയും diff, മാറ്റങ്ങളുടെ വിവരണം, ഉപയോക്താക്കൾ "
         f"പരിശോധിക്കേണ്ട {S['fact_issues']} വസ്തുതാപ്രശ്നങ്ങൾ "
         f"({S['fact_articles']} ലേഖനങ്ങളിൽ)\n" + cfg["subpage_anchor"],
         "subpage list")
-    changed |= c
-    return s, changed
 
 
 def main():
@@ -118,8 +118,20 @@ def main():
     for title in S["pages"]:
         if args.only and args.only not in title:
             continue
-        save_page(title, (out / fname(title)).read_text(encoding="utf-8"),
-                  summary_new, args.dry_run)
+        text = (out / fname(title)).read_text(encoding="utf-8")
+        try:
+            save_page(title, text, summary_new, args.dry_run)
+        except wiki.WikiError as exc:
+            # A fact issue can quote a URL from the article that is on the
+            # spam blacklist (e.g. goo.gl). Show it as plain text instead.
+            m = re.search(r"'matches': \[([^\]]*)\]", str(exc))
+            if "spamblacklist" not in str(exc) or not m:
+                raise
+            bad = re.findall(r"'([^']+)'", m.group(1))
+            text = defang(text, bad)
+            (out / fname(title)).write_text(text, encoding="utf-8")
+            print(f"  ! spam blacklist matched {bad} - wrapped in <nowiki>, retrying")
+            save_page(title, text, summary_new, args.dry_run)
 
     print("\n=== linking from the project page ===")
     base = cfg["base"]

@@ -202,6 +202,20 @@ minute for up to six hours, and retry the same article when the connection is
 back. Waiting uses no model tokens. A failure while the network is up is still
 recorded as an error.
 
+## Batch runner, review helper and phase 2
+
+- `runner/`: the scripts that run batches unattended on the operator's machine.
+  - `prepare_batch.py` builds the next batch from `cursor.json`. Batch ordinals are generated past 60.
+  - `run_batch.sh` runs the chain: fetch → clean → second check → save → results page → verify. `start_batch.sh` starts it detached.
+  - `build_allworklist.py` builds the phase-2 worklist: every remaining article, most read first.
+  - These scripts expect the bot code in `runner/repo/` and credential wrappers outside the repository.
+- `review/`: the on-wiki review helper (a user script plus JSON data pages). It lists the fact problems the bot found, by topic, and can prepare one-click corrections that an editor saves from their own account.
+- Phase 2 (approved 27 December 2026, Special:Diff/4716743) runs on all Malayalam Wikipedia articles, not only Content Translation ones. Changes since phase 1:
+  - **Careful mode** (`prompts.enable_careful`, switched on by a `CAREFUL` file in the batch work directory): only clear errors are corrected, and the second check rejects stylistic or preference changes.
+  - **Section by section**: articles over 30,000 characters are cleaned one top-level section at a time (`chunked.split_sections`).
+  - **Infobox repair**: if the model drops or mangles an infobox placeholder, `infobox.repair` puts it back where it was and the rest of the edit is kept. Every check still runs on the repaired text.
+  - **Hold before saving**: a `HOLD` file in the work directory stops a batch before saving, so the proposals can be reviewed first.
+
 ## Data
 
 [data/cx_full_list.xlsx](data/cx_full_list.xlsx) — the complete worklist:

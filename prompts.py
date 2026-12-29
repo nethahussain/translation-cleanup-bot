@@ -102,3 +102,47 @@ def verify_user(title: str, old: str, new: str, en_source: str | None) -> str:
     parts.append("<new_version>\n" + new + "\n</new_version>")
     parts.append("Return the JSON verdict only.")
     return "\n\n".join(parts)
+
+
+# --- careful mode (whole-wiki batches, from batch 65) ----------------------
+# Switched on by batchrun when the batch's work dir holds a file named CAREFUL.
+# These are the wiki's most-read articles, written by editors rather than
+# machine translated: change only what is clearly wrong.
+CAREFUL_CLEANUP = """
+
+CAREFUL MODE — this is one of the most-read articles on Malayalam Wikipedia,
+written and maintained by editors. It was not necessarily machine translated.
+- Change something ONLY when it is clearly wrong: a grammar or spelling
+  error, a broken or ungrammatical sentence, a clear mistranslation, or
+  leftover untranslated English. If a phrase is merely different from how you
+  would write it, leave it.
+- Never change word choice, register or style that is already correct
+  Malayalam (e.g. both തന്റെ and അദ്ദേഹത്തിന്റെ are correct: keep what the
+  article uses). Never replace one accepted spelling or encoding variant with
+  another (e.g. ൻ്റെ / ന്റെ, chillu forms, ആയ് / ആയി).
+- Do not reword sentences for flow or concision. Prefer the smallest possible
+  fix (one word or one suffix) over rewriting a sentence.
+- When in doubt, leave it unchanged. Returning <<<NO_CHANGES_NEEDED>>> is a
+  good outcome for a well-written article.
+"""
+
+CAREFUL_VERIFY = """
+
+CAREFUL MODE — this is one of the most-read articles on Malayalam Wikipedia.
+"ok" must ALSO be false if any change is merely stylistic or a matter of
+preference: rewording a sentence that was already correct, replacing a
+correct word, register or accepted spelling/encoding variant with another,
+or shifting tone or emphasis. Only clear corrections of real errors may pass.
+List every such change in "issues".
+"""
+
+
+def enable_careful():
+    """Switch the cleanup and verification prompts to careful mode (idempotent)."""
+    global CLEANUP_SYSTEM, VERIFY_SYSTEM
+    if "CAREFUL MODE" in CLEANUP_SYSTEM:
+        return
+    CLEANUP_SYSTEM = CLEANUP_SYSTEM.replace(
+        "translation errors in articles that were created with the Content\nTranslation (CX) tool.",
+        "translation errors in Malayalam Wikipedia articles.") + CAREFUL_CLEANUP
+    VERIFY_SYSTEM = VERIFY_SYSTEM + CAREFUL_VERIFY

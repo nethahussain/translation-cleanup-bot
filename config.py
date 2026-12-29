@@ -62,8 +62,9 @@ MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 EFFORT = os.environ.get("EFFORT", "medium")  # low | medium | high
 
 # --- Bot behaviour ------------------------------------------------------
-MAX_ARTICLE_CHARS = 60_000   # skip articles larger than this (chars of wikitext)
-EN_SOURCE_MAX_CHARS = 30_000  # truncate the English source used as reference
+MAX_ARTICLE_CHARS = 600_000  # skip articles larger than this (chars of wikitext)
+CHUNK_THRESHOLD = 30_000     # longer articles are cleaned section by section (chunked.py; 60_000 until batch 64)
+EN_SOURCE_MAX_CHARS = 12_000  # truncate the English source used as reference
 LENGTH_RATIO_MIN = 0.6       # reject edit if new/old length falls outside
 LENGTH_RATIO_MAX = 1.4       # this window
 
